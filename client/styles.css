@@ -1,0 +1,621 @@
+/*
+  OnlyChat client: styles.css  (Person 3 owns this file)
+  =====================================================
+  HOW THIS FILE IS ORGANISED
+    1. Font + color palette as CSS VARIABLES (light mode, then dark mode)
+    2. The ANGULAR shapes (clip-path "cut corners") used everywhere
+    3. Basics (text, buttons, inputs, icons)
+    4. Login screen
+    5. Chat screen: sidebar, list rows, avatars
+    6. Conversation: background image, header, message bubbles, composer
+    7. Popup, toast
+    8. Animations
+    9. PHONE layout (@media)  <- mobile-first behaviour
+
+  THE BIG IDEAS
+  - CSS VARIABLES: every color is written ONCE, e.g. --accent: #FF5700;
+    and used everywhere as var(--accent). Dark mode gives the SAME variables
+    other values, so no rule below needs to know which mode is on.
+  - ANGULAR STYLE: no rounded corners anywhere (border-radius: 0). Instead,
+    corners are CUT diagonally with clip-path, to match the triangles in the
+    background image. Layout tool used everywhere: FLEXBOX (display:flex).
+*/
+
+/* =====================================================================
+   1. FONT + PALETTE  (Omar's 5 colors)
+   ---------------------------------------------------------------------
+     Dim gray     #78726D   secondary text, dark-mode base
+     Khaki        #ADA69C   borders, dark-mode secondary text
+     Timberwolf   #D6D3CE   light page background, dark-mode text
+     UT orange    #FF8500   brand color (gradient start, thin lines)
+     Orange       #FF5700   brand color (gradient end)
+   A few shades are DERIVED from these (darker/lighter versions of the same
+   colors) only where text needs more contrast to stay readable.
+   ===================================================================== */
+
+/* ONE formal font everywhere: IBM Plex Sans (+ its Arabic version, so Arabic
+   messages match). The files are in client/fonts/ -> works offline. */
+@font-face { font-family: "Plex"; src: url("fonts/plex-sans-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Plex"; src: url("fonts/plex-sans-500.woff2") format("woff2"); font-weight: 500; font-display: swap; }
+@font-face { font-family: "Plex"; src: url("fonts/plex-sans-600.woff2") format("woff2"); font-weight: 600; font-display: swap; }
+@font-face { font-family: "Plex"; src: url("fonts/plex-sans-700.woff2") format("woff2"); font-weight: 700; font-display: swap; }
+@font-face { font-family: "Plex Arabic"; src: url("fonts/plex-sans-arabic-400.woff2") format("woff2"); font-weight: 400 500; font-display: swap; }
+@font-face { font-family: "Plex Arabic"; src: url("fonts/plex-sans-arabic-600.woff2") format("woff2"); font-weight: 600 700; font-display: swap; }
+
+/* LIGHT MODE (the default) */
+:root {
+  --font:        "Plex", "Plex Arabic", "Segoe UI", system-ui, sans-serif;
+
+  --bg:          #D6D3CE;   /* Timberwolf */
+  --surface:     #F4F3F1;   /* very light Timberwolf: sidebar, cards */
+  --surface-2:   #E6E3DF;   /* inputs, hovered rows */
+  --border:      #CFCBC5;
+  --text:        #2A2725;   /* very dark Dim gray */
+  --muted:       #645F5A;   /* Dim gray, a touch darker for contrast */
+  --accent:      #FF5700;   /* Orange (Pantone) */
+  --accent-2:    #FF8500;   /* UT orange */
+  --accent-text: #B03B00;   /* deep orange for orange TEXT on light colors */
+  --accent-soft: #F7DCC8;   /* pale orange: selected row, chips */
+  --on-accent:   #1E1A17;   /* text ON orange: near-black reads best */
+  --bubble-in:   rgba(250, 249, 247, .94);   /* other people's bubbles */
+  --veil:        rgba(214, 211, 206, .58);   /* Timberwolf layer over the background image */
+  --online:      #2E9E5B;
+  --danger:      #D63A1F;
+  --shadow:      0 2px 0 rgba(42, 39, 37, .10);
+  --shadow-lg:   0 30px 60px rgba(42, 39, 37, .30);
+  --cut:         10px;      /* size of a cut corner */
+  color-scheme: light;
+}
+
+/* DARK MODE: deep greys made from Dim gray, the same oranges */
+[data-theme="dark"] {
+  --bg:          #161413;
+  --surface:     #1F1D1B;
+  --surface-2:   #2A2725;
+  --border:      #3A3633;
+  --text:        #ECEAE6;   /* light Timberwolf */
+  --muted:       #ADA69C;   /* Khaki */
+  --accent-text: #FF8F3A;   /* lighter orange text on dark colors */
+  --accent-soft: #3A2619;
+  --bubble-in:   rgba(42, 39, 37, .94);
+  --veil:        rgba(22, 20, 19, .80);   /* dark layer: the image becomes a soft glow */
+  --online:      #4CC47E;
+  --danger:      #FF6A4D;
+  --shadow:      0 2px 0 rgba(0, 0, 0, .35);
+  --shadow-lg:   0 30px 60px rgba(0, 0, 0, .6);
+  color-scheme: dark;
+}
+
+/* =====================================================================
+   2. ANGULAR SHAPES (clip-path)
+   clip-path: polygon(...) keeps only the area inside the listed points.
+   Points are (x y) from the top-left corner. By using calc(100% - cut) we
+   "slice off" a small triangle at a corner, at any element size.
+   ===================================================================== */
+
+/* Cut top-left and bottom-right corners (a parallelogram-like "chamfer") */
+.cut, .btn, .send, .login-card, dialog, #toast, .day, .protocol, .search input {
+  clip-path: polygon(var(--cut) 0, 100% 0, 100% calc(100% - var(--cut)),
+                     calc(100% - var(--cut)) 100%, 0 100%, 0 var(--cut));
+}
+
+/* =====================================================================
+   3. BASICS
+   ===================================================================== */
+* { box-sizing: border-box; border-radius: 0; }   /* NO rounded corners anywhere */
+[hidden] { display: none !important; }
+
+html, body { height: 100%; }
+body {
+  margin: 0;
+  font-family: var(--font);
+  font-size: 16px;
+  line-height: 1.5;
+  background: var(--bg);
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;    /* no grey flash on tap (phones) */
+  transition: background .3s, color .3s;       /* smooth light <-> dark switch */
+}
+
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; border: none; background: none; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Every <svg> icon: thin straight lines in the current text color */
+svg {
+  width: 20px; height: 20px;
+  fill: none; stroke: currentColor;
+  stroke-width: 1.8; stroke-linecap: square; stroke-linejoin: miter;
+  flex-shrink: 0;
+}
+
+/* Text inputs: flat fields with an orange underline when focused */
+input, textarea, select {
+  width: 100%;
+  padding: 12px 14px;
+  border: none;
+  border-bottom: 2px solid var(--border);
+  background: var(--surface-2);
+  transition: border-color .2s, background .2s;
+}
+input:focus, textarea:focus, select:focus {
+  outline: none;
+  border-bottom-color: var(--accent);
+  background: var(--surface);
+}
+::placeholder { color: var(--muted); opacity: .85; }
+
+/* Buttons: cut corners + a light "sheen" that sweeps across on hover */
+.btn {
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+  padding: 13px 16px;          /* tall = easy to tap (about 48px) */
+  font-weight: 600;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  font-size: 14px;
+  transition: transform .12s, background .2s;
+}
+.btn::after {                  /* the sheen: a slanted light stripe, parked off to the left */
+  content: "";
+  position: absolute; top: 0; bottom: 0; left: -60%;
+  width: 40%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .35), transparent);
+  transform: skewX(-25deg);
+  transition: left .5s ease;
+}
+.btn:hover::after { left: 130%; }
+.btn:active { transform: translateY(1px); }
+.btn.primary {
+  background: linear-gradient(135deg, var(--accent-2), var(--accent));
+  color: var(--on-accent);
+}
+.btn.ghost { background: var(--surface-2); color: var(--text); }
+.btn.ghost:hover { background: var(--accent-soft); color: var(--accent-text); }
+
+/* Square icon buttons (theme, logout, back) */
+.icon-btn {
+  width: 40px; height: 40px;
+  display: grid; place-items: center;
+  color: var(--muted);
+  transition: background .2s, color .2s;
+}
+.icon-btn:hover { background: var(--surface-2); color: var(--accent-text); }
+.theme-toggle svg { transition: transform .4s; }
+.theme-toggle:hover svg { transform: rotate(90deg); }
+
+/* Theme button: show the moon in light mode, the sun in dark mode */
+.i-sun { display: none; }
+[data-theme="dark"] .i-sun  { display: block; }
+[data-theme="dark"] .i-moon { display: none; }
+
+.row { display: flex; gap: 10px; }
+.error { color: var(--danger); min-height: 1.3em; margin: 0; font-size: 14px; text-align: center; }
+
+/* Form field = small uppercase label on top of an input */
+.field { display: flex; flex-direction: column; gap: 6px; width: 100%; }
+.field span, .field-label {
+  font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* =====================================================================
+   4. LOGIN SCREEN
+   ===================================================================== */
+#login {
+  position: relative;
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;          /* center the card horizontally and vertically */
+  padding: 24px;
+  overflow: hidden;
+  isolation: isolate;           /* keeps the background layers below the card */
+}
+/* Background = Omar's image, blurred, with a Timberwolf/dark veil on top.
+   Two layers: ::before is the picture, ::after is the veil. */
+#login::before, #conversation::before {
+  content: "";
+  position: absolute; inset: -20px;   /* a bit bigger, so the blur has no faded edges */
+  background: url("img/chat-bg.webp") center / cover no-repeat;
+  z-index: -2;
+}
+#login::before { filter: blur(6px) saturate(1.05); }
+#login::after, #conversation::after {
+  content: "";
+  position: absolute; inset: 0;
+  background: var(--veil);
+  z-index: -1;
+}
+
+.floating { position: absolute; top: 16px; right: 16px; background: var(--surface); }
+
+.login-card {
+  --cut: 26px;                  /* bigger cut corners on the big card */
+  position: relative;
+  width: 100%;
+  max-width: 390px;
+  padding: 40px 30px 26px;
+  display: flex; flex-direction: column; align-items: center; gap: 14px;
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border-top: 4px solid var(--accent);
+  box-shadow: var(--shadow-lg);
+  animation: shard-in .6s cubic-bezier(.7, 0, .2, 1) both;
+}
+.login-card h1 { margin: 6px 0 0; font-size: 30px; font-weight: 700; letter-spacing: -.01em; }
+.tagline { margin: -6px 0 12px; color: var(--muted); font-size: 15px; text-align: center; }
+
+/* Logo tile: an orange diamond-ish hexagon with a dark chat bubble inside */
+.logo {
+  width: 64px; height: 64px;
+  display: grid; place-items: center;
+  background: linear-gradient(135deg, var(--accent-2), var(--accent));
+  color: var(--on-accent);
+  clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);   /* hexagon */
+}
+.logo svg { width: 30px; height: 30px; }
+.logo.big { width: 86px; height: 86px; }
+.logo.big svg { width: 40px; height: 40px; }
+
+/* =====================================================================
+   5. CHAT SCREEN: SIDEBAR
+   ===================================================================== */
+#chat {
+  display: flex;                /* sidebar | conversation, side by side */
+  height: 100vh;
+  height: 100dvh;               /* phones: ignore the browser's URL bar */
+  overflow: hidden;
+}
+
+#sidebar {
+  width: 340px;
+  flex-shrink: 0;
+  display: flex; flex-direction: column;
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+}
+
+.side-head, .conv-head {
+  display: flex; align-items: center; gap: 12px;
+  padding: 12px 12px 12px 16px;
+  min-height: 70px;
+}
+/* thin orange "brand line" across the top of the sidebar */
+.side-head { border-top: 3px solid var(--accent); }
+.who { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.who > span:first-child { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Connection status: a small DIAMOND + text */
+.status { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 8px; }
+.status::before {
+  content: ""; width: 7px; height: 7px;
+  transform: rotate(45deg);             /* a square turned 45° = a diamond */
+  background: var(--muted);
+}
+.status.online::before  { background: var(--online); }
+.status.offline         { color: var(--danger); }
+.status.offline::before { background: var(--danger); animation: blink 1s steps(2) infinite; }
+
+/* Protocol picker row */
+.protocol {
+  --cut: 8px;
+  display: flex; align-items: center; gap: 10px;
+  margin: 0 16px 10px; padding: 6px 6px 6px 14px;
+  background: var(--surface-2);
+  font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase;
+  color: var(--muted);
+}
+.protocol select {
+  flex: 1; padding: 8px 10px;
+  background: var(--surface); font-weight: 600; color: var(--text);
+  letter-spacing: 0; text-transform: none; font-size: 14px;
+}
+
+/* Search box with a magnifier icon inside */
+.search { position: relative; margin: 0 16px 6px; }
+.search svg { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--muted); width: 18px; height: 18px; z-index: 1; }
+.search input { --cut: 8px; padding-left: 38px; }
+
+.lists { flex: 1; overflow-y: auto; padding: 4px 0 16px; }
+.lists h2 {
+  display: flex; justify-content: space-between; align-items: center;
+  margin: 18px 16px 6px;
+  font-size: 12px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase;
+  color: var(--muted);
+}
+/* "New group" chip: a slanted tag (parallelogram) */
+.chip-btn {
+  display: flex; align-items: center; gap: 4px;
+  padding: 5px 14px;
+  background: var(--accent-soft); color: var(--accent-text);
+  font-size: 12px; font-weight: 700; letter-spacing: .06em;
+  clip-path: polygon(8px 0, 100% 0, calc(100% - 8px) 100%, 0 100%);
+  transition: background .2s, color .2s;
+}
+.chip-btn svg { width: 14px; height: 14px; stroke-width: 2.5; }
+.chip-btn:hover { background: var(--accent); color: var(--on-accent); }
+
+#sidebar ul { list-style: none; margin: 0; padding: 0; }
+
+/* One chat row: avatar | name + last message | time + unread badge */
+#sidebar li {
+  position: relative;
+  display: flex; align-items: center; gap: 12px;
+  padding: 11px 16px;
+  cursor: pointer;
+  border-left: 3px solid transparent;
+  transition: background .15s, border-color .15s;
+}
+#sidebar li:hover  { background: var(--surface-2); }
+#sidebar li.active { background: var(--accent-soft); border-left-color: var(--accent); }
+.row-main { flex: 1; min-width: 0; }
+.row-top  { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.row-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-time { font-size: 12px; color: var(--muted); flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.row-bottom { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.row-preview {
+  font-size: 14px; color: var(--muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  unicode-bidi: plaintext;
+}
+li.has-unread .row-preview { color: var(--text); font-weight: 600; }
+/* Unread counter: a slanted orange tag */
+.badge {
+  min-width: 26px; height: 20px; padding: 0 9px;
+  display: grid; place-items: center;
+  background: linear-gradient(135deg, var(--accent-2), var(--accent));
+  color: var(--on-accent); font-size: 12px; font-weight: 700;
+  clip-path: polygon(5px 0, 100% 0, calc(100% - 5px) 100%, 0 100%);
+  animation: snap .3s cubic-bezier(.7, 0, .2, 1);
+}
+.list-empty { padding: 8px 16px; font-size: 14px; color: var(--muted); }
+
+/* Avatars: HEXAGONS with initials (groups get a cut-corner square).
+   app.js gives each name one of 5 palette "tones" (tone-0 ... tone-4). */
+.avatar {
+  width: 44px; height: 44px; flex-shrink: 0;
+  display: grid; place-items: center;
+  background: linear-gradient(135deg, var(--tone-a), var(--tone-b));
+  color: var(--tone-ink);
+  font-weight: 700; font-size: 15px; letter-spacing: .03em;
+  text-transform: uppercase;
+  user-select: none;
+  clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
+}
+.avatar.group { clip-path: polygon(12px 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%, 0 12px); }
+.avatar.small { width: 36px; height: 36px; font-size: 13px; }
+.tone-0 { --tone-a: #FF8500; --tone-b: #FF5700; --tone-ink: #1E1A17; }   /* the oranges */
+.tone-1 { --tone-a: #78726D; --tone-b: #4F4A46; --tone-ink: #FFFFFF; }   /* Dim gray */
+.tone-2 { --tone-a: #D6D3CE; --tone-b: #ADA69C; --tone-ink: #2A2725; }   /* Timberwolf -> Khaki */
+.tone-3 { --tone-a: #ADA69C; --tone-b: #FF8500; --tone-ink: #1E1A17; }   /* Khaki -> orange */
+.tone-4 { --tone-a: #4F4A46; --tone-b: #2A2725; --tone-ink: #FF8500; }   /* charcoal, orange letters */
+
+/* =====================================================================
+   6. CONVERSATION
+   ===================================================================== */
+#conversation {
+  flex: 1; min-width: 0;
+  display: flex; flex-direction: column;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: var(--bg);
+}
+/* The background picture: softly blurred so messages stay easy to read
+   (the ::before / ::after layers are set up in section 4, shared with login) */
+#conversation::before { filter: blur(3px); }
+
+.conv-head {
+  background: color-mix(in srgb, var(--surface) 90%, transparent);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border-bottom: 2px solid var(--accent);
+  z-index: 1;
+}
+.sub { font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Empty state (no chat selected) */
+#emptyState {
+  display: none;
+  flex: 1; flex-direction: column; align-items: center; justify-content: center;
+  gap: 6px; padding: 24px; text-align: center; color: var(--muted);
+}
+#emptyState h3 { margin: 16px 0 0; color: var(--text); font-size: 22px; font-weight: 600; }
+#emptyState p  { margin: 0; max-width: 300px; }
+#conversation.empty #emptyState { display: flex; }
+#conversation.empty .conv-head,
+#conversation.empty #msgs,
+#conversation.empty #composer { display: none; }
+
+#msgs {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px clamp(12px, 4vw, 48px) 8px;
+  display: flex; flex-direction: column;
+  gap: 3px;
+}
+
+/* "Today" / "Yesterday" separator: small angular tag */
+.day {
+  --cut: 6px;
+  align-self: center;
+  margin: 14px 0 8px;
+  padding: 4px 14px;
+  background: var(--surface);
+  font-size: 11px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* A message bubble: a shard of paper with one corner cut off (the "tail").
+   Other people's: cut bottom-left. Mine: cut bottom-right. */
+.msg {
+  --tail: 12px;
+  max-width: min(78%, 560px);
+  margin-top: 8px;
+  padding: 8px 14px 6px;
+  background: var(--bubble-in);
+  border-left: 3px solid var(--accent-2);          /* thin orange line, like the image */
+  align-self: flex-start;                          /* other people: left side */
+  clip-path: polygon(0 0, 100% 0, 100% 100%, var(--tail) 100%, 0 calc(100% - var(--tail)));
+}
+.msg.cont { margin-top: 0; }                       /* same sender again: stick together */
+
+.msg.mine {
+  align-self: flex-end;                            /* me: right side */
+  background: linear-gradient(135deg, var(--accent-2), var(--accent));
+  color: var(--on-accent);
+  border-left: none;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - var(--tail)), calc(100% - var(--tail)) 100%, 0 100%);
+}
+
+.msg .sender {
+  display: block; font-size: 12px; font-weight: 700; letter-spacing: .04em;
+  margin-bottom: 1px; color: var(--accent-text);
+}
+.msg .body {
+  white-space: pre-wrap;                /* KEEP the user's \n line breaks */
+  overflow-wrap: anywhere;              /* very long words wrap instead of overflowing */
+  unicode-bidi: plaintext;              /* Arabic (right-to-left) displays correctly */
+}
+/* Time in the bottom corner of the bubble */
+.msg .time {
+  float: right;
+  margin: 6px 0 0 12px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  opacity: .7;
+  display: flex; align-items: center; gap: 3px;
+}
+.msg .time svg { width: 12px; height: 12px; }
+.msg.pending { opacity: .6; }
+
+/* Composer: flat input + cut-corner orange send button */
+#composer {
+  display: flex; align-items: flex-end; gap: 10px;
+  padding: 10px clamp(10px, 4vw, 48px) calc(10px + env(safe-area-inset-bottom));
+  background: color-mix(in srgb, var(--surface) 90%, transparent);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border-top: 1px solid var(--border);
+}
+#composer textarea {
+  flex: 1;
+  resize: none;
+  max-height: 140px;          /* grows with the text, up to ~5 lines */
+  padding: 11px 16px;
+  line-height: 1.4;
+}
+.send {
+  width: 48px; height: 46px; flex-shrink: 0;
+  display: grid; place-items: center;
+  background: linear-gradient(135deg, var(--accent-2), var(--accent));
+  color: var(--on-accent);
+  transition: transform .15s;
+}
+.send:hover svg  { animation: nudge .4s cubic-bezier(.7, 0, .2, 1); }
+.send:active { transform: translateY(1px); }
+
+/* =====================================================================
+   7. POPUP, TOAST
+   ===================================================================== */
+dialog {
+  --cut: 20px;
+  width: min(92vw, 420px);
+  padding: 26px;
+  border: none;
+  border-top: 4px solid var(--accent);
+  background: var(--surface);
+  color: var(--text);
+}
+dialog[open] { animation: shard-in .35s cubic-bezier(.7, 0, .2, 1); }
+dialog::backdrop { background: rgba(22, 20, 19, .55); backdrop-filter: blur(3px); }
+#groupForm { display: flex; flex-direction: column; gap: 12px; }
+#groupForm h3 { margin: 0 0 4px; font-size: 20px; font-weight: 600; }
+
+/* Member rows: the whole row is clickable, an orange bar marks the chosen ones */
+#groupMembers { display: flex; flex-direction: column; gap: 4px; max-height: 260px; overflow-y: auto; }
+#groupMembers label {
+  display: flex; align-items: center; gap: 12px;
+  padding: 8px 10px;
+  background: var(--surface-2);
+  border-left: 3px solid transparent;
+  cursor: pointer; font-weight: 500;
+  transition: border-color .15s, background .15s;
+}
+#groupMembers label:has(input:checked) { border-left-color: var(--accent); background: var(--accent-soft); }
+#groupMembers input { width: 18px; height: 18px; margin-left: auto; accent-color: var(--accent); }
+
+#toast {
+  --cut: 8px;
+  position: fixed; left: 50%; bottom: 24px;
+  transform: translate(-50%, 24px) skewX(-8deg);
+  padding: 12px 20px;
+  background: var(--text); color: var(--bg);
+  border-left: 4px solid var(--accent);
+  font-weight: 600; font-size: 14px;
+  opacity: 0; pointer-events: none;
+  transition: opacity .25s, transform .35s cubic-bezier(.7, 0, .2, 1);
+  z-index: 10;
+}
+#toast.show { opacity: 1; transform: translate(-50%, 0) skewX(0); }
+
+/* =====================================================================
+   8. ANIMATIONS  (sharp "snap" motion to match the angular style)
+   cubic-bezier(.7, 0, .2, 1) = starts slow, then SNAPS into place.
+   ===================================================================== */
+
+/* New bubbles slide in from their side with a slight slant, then straighten.
+   app.js adds .pop only the first time a bubble is drawn. */
+.msg.pop       { animation: slash-left  .32s cubic-bezier(.7, 0, .2, 1); }
+.msg.mine.pop  { animation: slash-right .32s cubic-bezier(.7, 0, .2, 1); }
+@keyframes slash-left  { from { opacity: 0; transform: translateX(-24px) skewX(8deg); }  to { opacity: 1; transform: none; } }
+@keyframes slash-right { from { opacity: 0; transform: translateX(24px) skewX(-8deg); }  to { opacity: 1; transform: none; } }
+
+/* Big panels (login card, popup) unfold from a diagonal line */
+@keyframes shard-in {
+  from { opacity: 0; transform: translateY(18px) skewY(-3deg); }
+  to   { opacity: 1; transform: none; }
+}
+@keyframes snap  { from { transform: scaleX(0); } to { transform: none; } }
+@keyframes nudge { 40% { transform: translate(4px, -4px); } }
+@keyframes blink { 50% { opacity: .2; } }
+
+/* People who turned OFF animations in their phone settings get none */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+
+/* Thin, subtle scrollbars */
+* { scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+
+/* =====================================================================
+   9. PHONE LAYOUT (narrow screens): list OR chat, sliding like a native app
+   ===================================================================== */
+@media (max-width: 700px) {
+  #chat { position: relative; }
+  /* Both panels fill the whole screen, stacked on top of each other */
+  #sidebar, #conversation {
+    position: absolute; inset: 0;
+    width: 100%;
+    border-right: none;
+    transition: transform .35s cubic-bezier(.7, 0, .2, 1);
+  }
+  /* The conversation waits off-screen to the right... */
+  #conversation { transform: translateX(100%); }
+  /* ...and slides in when app.js adds "chat-open" to <body> */
+  body.chat-open #conversation { transform: none; }
+  body.chat-open #sidebar      { transform: translateX(-30%); }
+
+  .msg { max-width: 85%; }
+  .side-head { padding-top: calc(12px + env(safe-area-inset-top)); }
+  .conv-head { padding-top: calc(12px + env(safe-area-inset-top)); padding-left: 6px; }
+  input, textarea, select { font-size: 16px; }   /* 16px+ stops iPhone from zooming in */
+}
+
+/* WIDE screens: both panels visible, so no "back" button */
+@media (min-width: 701px) {
+  #backBtn { display: none; }
+}
