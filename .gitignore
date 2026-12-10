@@ -3,3 +3,5 @@ target/
 *.db
 .idea/
 .vscode/
+node_modules/
+scripts/package-lock.json
