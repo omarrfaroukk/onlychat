@@ -104,6 +104,15 @@ class WsClient {
             body:       body,
         }));
     }
+    // Send to any target string, e.g. "group:3" (used by the group-chat test).
+    sendTo(to, body) {
+        this.ws.send(JSON.stringify({
+            type:       'send',
+            client_ref: `${this.user.user_id}-${Date.now()}-${Math.random()}`,
+            to:         to,
+            body:       body,
+        }));
+    }
     close() { if (this.ws) this.ws.close(); }
 }
 
@@ -194,6 +203,42 @@ async function testHttpLatency(numClients) {
     return stats(samples);
 }
 
+// ---- test 3: group chat vs direct message (additional-feature comparison) --
+//
+// One sender + (numMembers - 1) receivers, all in one group, all on WebSocket.
+// Latency = sender's send -> the LAST receiver gets it, i.e. the cost of the
+// server fanning one message out to every member. Compare with Metric 1's
+// direct-message latency (one receiver).
+
+async function testWsGroupLatency(numMembers) {
+    const users   = await Promise.all(Array.from({length: numMembers}, (_, i) => registerUser(`grp${i}`)));
+    const {group_id} = await postJson('/api/groups', {
+        session_token: users[0].session_token,
+        name:          `perf-group-${Date.now()}`,
+        members:       users.slice(1).map(u => u.user_id),
+    });
+    const clients = users.map(u => new WsClient(u));
+    for (const c of clients) await c.connect();
+    const [sender, ...receivers] = clients;
+
+    const samples = [];
+    for (let i = 0; i < N_MESSAGES; i++) {
+        const marker = `grpmsg-${i}-${Math.random()}`;
+        const sentAt = Date.now();
+        const arrivals = receivers.map(r => new Promise(resolve => {
+            r.onMessage = m => {
+                if (m.type === 'msg' && m.body === marker) { r.onMessage = null; resolve(); }
+            };
+        }));
+        sender.sendTo(`group:${group_id}`, marker);
+        await Promise.all(arrivals);              // wait for the slowest member
+        samples.push(Date.now() - sentAt);
+    }
+
+    for (const c of clients) c.close();
+    return stats(samples);
+}
+
 // ---- main -----------------------------------------------------------------
 
 async function main() {
@@ -214,6 +259,11 @@ async function main() {
     const http2 = await testHttpLatency(2); console.log('2 clients: ' + fmt(http2));
     console.log();
 
+    // Additional-feature comparison: group fan-out vs direct message.
+    console.log('--- [Feature] Group chat latency (WebSocket, 4 members) ---');
+    const grp4 = await testWsGroupLatency(4); console.log('4 members: ' + fmt(grp4));
+    console.log();
+
     // Summary table for the PDF.
     console.log('--- Summary (copy into design.pdf) ---');
     console.log('Protocol / Clients  |  Avg latency');
@@ -221,6 +271,7 @@ async function main() {
     console.log(`WebSocket   /   2   |  ${ws2.avg.toFixed(1)} ms`);
     console.log(`WebSocket   /   4   |  ${ws4.avg.toFixed(1)} ms`);
     console.log(`HTTP poll   /   2   |  ${http2.avg.toFixed(1)} ms`);
+    console.log(`WS group    /   4   |  ${grp4.avg.toFixed(1)} ms  (until all 3 receivers have it)`);
     console.log();
     console.log(`WebSocket is ${(http2.avg / ws2.avg).toFixed(1)}x faster than HTTP polling at 2 clients.`);
     console.log(`Scalability: 2->4 clients changed avg latency by ${((ws4.avg - ws2.avg) / ws2.avg * 100).toFixed(1)}%.`);
