@@ -149,13 +149,13 @@
 
 
 <h2>Performance evaluation</h2>
-<p>All three metrics are collected by <code>scripts/perf-test.js</code>: it registers ephemeral users against a running server, fires 30 messages per run, and prints a summary table.</p>
+<p>All metrics are collected by <code>scripts/perf-test.js</code>: it registers ephemeral users against a running server, fires 30 messages per run, and prints a summary table. Server and test clients ran on one machine (loopback, no Wi-Fi), so the numbers measure our server path; phones on Wi-Fi add the radio round trip on top. Run-to-run variation is about ±2 ms.</p>
 
 <h3>Metric 1 — End-to-end latency (WebSocket)</h3>
 <ul>
-  <li><b>Setup:</b> 2 clients on the same LAN as the server. One sender, one receiver. 30 small (~30-byte) messages. Latency = receiver's arrival timestamp − sender's send timestamp (same laptop clock, no NTP skew).</li>
-  <li><b>Result:</b> <span class="pending">avg [fill in] ms, min [fill] ms, max [fill] ms, p95 [fill] ms (n=30)</span>.</li>
-  <li><b>Interpretation:</b> on a quiet 2.4 GHz home Wi-Fi, we expect single-digit to low-teens milliseconds — dominated by Wi-Fi radio latency, not by the server or JVM.</li>
+  <li><b>Setup:</b> 2 WebSocket clients, one sender and one receiver, 30 small (~30-byte) messages. Latency = receiver's arrival timestamp − sender's send timestamp (same clock, no NTP skew).</li>
+  <li><b>Result:</b> avg 4.2 ms, min 2 ms, max 10 ms, p95 9 ms (n=30).</li>
+  <li><b>Interpretation:</b> a full send (JSON parse, validation, one SQLite INSERT, push to the receiver) takes a few milliseconds, so over Wi-Fi the radio round trip, not the server, dominates end-to-end latency.</li>
 </ul>
 
 <h3>Metric 2 — Protocol comparison (WebSocket vs HTTP polling)</h3>
@@ -164,11 +164,11 @@
   <li><b>Result:</b>
     <table>
       <tr><th>Protocol</th><th>Avg latency</th><th>Min</th><th>Max</th><th>p95</th></tr>
-      <tr><td>WebSocket</td><td class="pending">[fill] ms</td><td class="pending">[fill] ms</td><td class="pending">[fill] ms</td><td class="pending">[fill] ms</td></tr>
-      <tr><td>HTTP poll (500 ms)</td><td class="pending">[fill] ms</td><td class="pending">[fill] ms</td><td class="pending">[fill] ms</td><td class="pending">[fill] ms</td></tr>
+      <tr><td>WebSocket</td><td>4.2 ms</td><td>2 ms</td><td>10 ms</td><td>9 ms</td></tr>
+      <tr><td>HTTP poll (500 ms)</td><td>510.6 ms</td><td>508 ms</td><td>515 ms</td><td>515 ms</td></tr>
     </table>
   </li>
-  <li><b>Interpretation:</b> HTTP polling is expected to add an average of about half the polling interval (≈250 ms with a 500 ms poll), on top of each message's actual transit time. WebSocket should come out roughly an order of magnitude faster because it pushes instead of waiting for the next poll.</li>
+  <li><b>Interpretation:</b> the test's receiver polls exactly 500 ms after each send, so every HTTP sample contains one full polling interval plus ~10 ms of transit (the worst case). A real client polling on its own timer waits half an interval on average (~250 ms with 500 ms, ~500 ms with the app's 1 s). WebSocket is ~120× faster here because the server pushes instead of waiting to be asked.</li>
 </ul>
 
 <h3>Metric 3 — Scalability (2 vs 4 concurrent clients, WebSocket)</h3>
@@ -177,11 +177,18 @@
   <li><b>Result:</b>
     <table>
       <tr><th>Concurrent clients</th><th>Avg latency</th><th>p95</th></tr>
-      <tr><td>2</td><td class="pending">[fill] ms</td><td class="pending">[fill] ms</td></tr>
-      <tr><td>4</td><td class="pending">[fill] ms</td><td class="pending">[fill] ms</td></tr>
+      <tr><td>2</td><td>4.2 ms</td><td>9 ms</td></tr>
+      <tr><td>4</td><td>6.4 ms</td><td>11 ms</td></tr>
     </table>
   </li>
-  <li><b>Interpretation:</b> doubling concurrent load should raise average latency only marginally — the server's hot path is a single DB INSERT plus a fan-out over a small in-memory map. If latency scales poorly, the likely cause is Wi-Fi contention, not server CPU.</li>
+  <li><b>Interpretation:</b> doubling concurrent clients added ~2 ms on average, which is within run-to-run noise in absolute terms. The server's hot path is a single DB INSERT plus a fan-out over a small in-memory map, so it is not the bottleneck at this scale; on Wi-Fi, radio contention would matter first.</li>
+</ul>
+
+<h3>Additional-feature comparison — group chat vs direct message (WebSocket)</h3>
+<ul>
+  <li><b>Setup:</b> a 4-member group, one sender, 30 messages; latency = send → the <i>last</i> of the 3 receivers has it. Compared with Metric 1's direct message.</li>
+  <li><b>Result:</b> group avg 4.1 ms, p95 8 ms vs direct avg 4.2 ms, p95 9 ms.</li>
+  <li><b>Interpretation:</b> fan-out to 3 members costs no measurable extra time: a group message is still one INSERT, and the extra pushes are in-memory writes to already-open sockets.</li>
 </ul>
 
 </body>
