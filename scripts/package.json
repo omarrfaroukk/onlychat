@@ -1,0 +1,9 @@
+{
+  "name": "onlychat-perf",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Performance tests for OnlyChat (not part of the server build).",
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>OnlyChat — Design Document</title>
+<style>
+  @page { size: A4; margin: 0.45in 0.5in; }
+  html, body { font-family: "Helvetica Neue", Arial, sans-serif; color: #111; }
+  body { font-size: 11pt; line-height: 1.22; margin: 0; }
+
+  h1 { font-size: 14pt; margin: 0 0 2pt 0; letter-spacing: 0.2pt; }
+  .byline { font-size: 9pt; color: #555; margin: 0 0 6pt 0; }
+
+  h2 { font-size: 11.5pt; margin: 7pt 0 2pt 0; border-bottom: 0.6pt solid #666; padding-bottom: 1pt; }
+  h3 { font-size: 11pt; margin: 5pt 0 1pt 0; }
+
+  ul, ol { margin: 1pt 0 3pt 16pt; padding: 0; }
+  li { margin: 0 0 1pt 0; }
+  li > ul { margin-top: 0.5pt; margin-bottom: 0.5pt; }
+
+  p { margin: 2pt 0 3pt 0; }
+
+  table { border-collapse: collapse; margin: 2pt 0 3pt 0; font-size: 10pt; }
+  th, td { border: 0.4pt solid #888; padding: 1pt 5pt; text-align: left; }
+  th { background: #eee; }
+
+  code, pre { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 9.5pt; }
+  pre { margin: 2pt 0 3pt 0; }
+  .pending { color: #a60; font-weight: 600; }
+
+  .page-break { page-break-before: always; }
+
+  .arch {
+    font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 8.5pt; white-space: pre;
+    border: 0.4pt solid #ccc; padding: 3pt 5pt; margin: 2pt 0;
+  }
+</style>
+</head>
+<body>
+
+<h1>OnlyChat — Design Document</h1>
+<p class="byline">CSEN 503 Networks · Winter 2026 · Team of 4 · Java 17 + Javalin + SQLite · github.com/omarrfaroukk/onlychat</p>
+
+<h2>System overview</h2>
+<ul>
+  <li><b>Problem</b>: a real-time multi-user chat where one laptop is the server and each team member's phone is a client, all on the same Wi-Fi.</li>
+  <li><b>Server</b>: single Java process (Javalin), one SQLite file for persistence, one HTTP port serving both the static web client and the API.</li>
+  <li><b>Client</b>: plain HTML/CSS/JavaScript, mobile-first, loaded by scanning a URL. Switches between two transports with a UI toggle.</li>
+  <li><b>Persistence</b>: every accepted message is written to SQLite before fan-out; no state in memory is load-bearing, so a restart loses nothing.</li>
+</ul>
+
+<div class="arch">+--------+   HTTP :7000    +------------------+    SQLite file
+| Phone  | &lt;-------------&gt; |  Javalin server  | &lt;-----------------&gt; data/onlychat.db
++--------+   ws://host/ws  |  (Java 17)       |
++--------+                 |                  |
+| Phone  | &lt;-------------&gt; |  ConnectionReg   |     Static files:
++--------+                 |  MessageRouter   |     client/{index.html, app.js, styles.css}
++--------+                 |  MetricsService  |
+| Laptop | &lt;-------------&gt; |  REST + WS       |
++--------+                 +------------------+</div>
+
+<h2>IP stack: layer-by-layer design decisions</h2>
+
+<h3>Network / Link layer</h3>
+<ul>
+  <li>All endpoints share one IEEE 802.11 LAN (home Wi-Fi or a phone hotspot); IP addresses are assigned via DHCP by the access point.</li>
+  <li>Discovery is manual: the user types <code>http://&lt;laptop-ip&gt;:7000</code> or scans a QR code of the same URL. No mDNS/Bonjour — keeps the design portable and avoids relying on router features.</li>
+  <li><b>Known limit:</b> some public hotspots enable client isolation, blocking phone-to-server reachability. The README documents the workaround (use a phone hotspot or a home router).</li>
+</ul>
+
+<h3>Transport layer</h3>
+<ul>
+  <li>Everything rides on <b>TCP</b>, via standard sockets opened by the JVM — once by each HTTP request, long-lived by each WebSocket connection.</li>
+  <li>We do not hand-roll a transport: Javalin (on Jetty) manages sockets, framing, and lifecycle.</li>
+  <li>TCP's ordering + reliability guarantees mean per-connection delivery is already in-order; we add application-level ids to defend against cross-connection drops during reconnects.</li>
+  <li>The server tolerates abrupt socket loss (airplane mode, closed tab) without crashing: <code>WebSocketHandler.onClose</code>/<code>onError</code> deregister the client cleanly, other clients are unaffected.</li>
+</ul>
+
+<h3>Application layer</h3>
+<ul>
+  <li>Two protocols run against the same server, selectable from the client (see next section).</li>
+  <li>Message ids come from SQLite's <code>AUTOINCREMENT</code> — a single monotonically-increasing source of truth. The client dedupes by id and tracks <code>last_seen_id</code>; on reconnect it sends <code>{"type":"replay","since_id":N}</code> and the server returns everything after N. This gives <b>no message loss</b> and <b>no duplication</b> for free.</li>
+  <li>Timestamps are server-assigned (<code>System.currentTimeMillis()</code>) at save time — no clock-skew problems between phones.</li>
+  <li>A separate <code>MetricsService</code> publishes live stats on <code>GET /api/stats</code> (active connections, msgs/sec, avg latency) for the demo.</li>
+</ul>
+
+
+
+<h2>Application-layer protocol A — WebSocket (custom JSON frames)</h2>
+<ul>
+  <li><b>Transport:</b> one persistent WebSocket per client at <code>ws://&lt;host&gt;:7000/ws</code>. Push-based, no polling.</li>
+  <li><b>Framing:</b> one JSON object per frame, with a mandatory <code>type</code> field discriminating message kinds.</li>
+  <li><b>Client → server</b>:
+    <ul>
+      <li><code>{"type":"hello", "session_token":"..."}</code> — authenticates the socket after connect.</li>
+      <li><code>{"type":"send", "client_ref":"uuid", "to":"user:3"|"group:1", "body":"..."}</code></li>
+      <li><code>{"type":"replay", "since_id":42}</code> — on reconnect, pull missed messages.</li>
+    </ul>
+  </li>
+  <li><b>Server → client</b>:
+    <ul>
+      <li><code>{"type":"ack", "client_ref":"uuid", "id":101}</code> — confirms a send and carries the assigned id.</li>
+      <li><code>{"type":"msg", "id":101, "from":"alice", "from_id":2, "to":"user:3", "ts":17654..., "body":"..."}</code></li>
+      <li><code>{"type":"error", "code":"AUTH_FAILED", "message":"..."}</code></li>
+    </ul>
+  </li>
+  <li><b>Rules:</b> <code>send</code> rejected before <code>hello</code>; exactly one of <code>to_user</code>/<code>to_group</code> required; body must be non-empty.</li>
+</ul>
+
+<h2>Application-layer protocol B — HTTP REST with client polling</h2>
+<ul>
+  <li><b>Transport:</b> short-lived HTTPS (over plain HTTP in the LAN demo) requests. Pull-based: the client polls <code>GET /api/messages?since_id=N</code> every 1 s.</li>
+  <li><b>Endpoints:</b>
+    <ul>
+      <li><code>POST /api/register</code>, <code>POST /api/login</code> — body <code>{username, password}</code>, returns <code>{user_id, session_token}</code>.</li>
+      <li><code>POST /api/messages</code> — body <code>{session_token, client_ref, to, body}</code>, returns <code>{id, ts}</code>.</li>
+      <li><code>GET  /api/messages?session_token=...&amp;since_id=N</code> — returns the array of new messages visible to the user.</li>
+      <li><code>POST /api/groups</code>, <code>GET /api/groups</code> — group create / list with members.</li>
+      <li><code>GET /api/stats</code> — live server metrics.</li>
+    </ul>
+  </li>
+  <li><b>Rules:</b> every protected route requires a valid <code>session_token</code>; invalid or missing → 401. Bad input → 400 with <code>{message:"..."}</code>.</li>
+</ul>
+
+<h3>Difference between the two protocols</h3>
+<ul>
+  <li><b>Push vs pull.</b> WebSocket delivers as events arrive; REST polling waits up to one polling interval before noticing a new message. This shows up directly as added latency on protocol B.</li>
+  <li><b>Connection cost.</b> WebSocket pays the TCP + upgrade handshake once per session; REST re-opens TCP+TLS (if used) for every call. For a chat with frequent small messages WebSocket is substantially cheaper per message.</li>
+  <li><b>Server state.</b> WebSocket keeps a per-connection registry so the server can address a client by <code>user_id</code>; REST is stateless and relies on the DB as the only shared state.</li>
+  <li><b>Semantics are identical:</b> both protocols accept the same message shapes, assign ids through the same <code>MessageDao.save()</code>, and support the same <code>since_id</code> replay — so messages can mix freely between protocols against the same server.</li>
+</ul>
+
+<h2>Additional feature 1 — Registration and persistent storage</h2>
+<ul>
+  <li><b>What it does:</b> users register with a username + password, log in from any device, and see their entire message history on first screen. Survives server restarts.</li>
+  <li><b>How it works:</b> SQLite (one file at <code>data/onlychat.db</code>) with <code>users</code>, <code>sessions</code> and <code>messages</code> tables. Passwords are stored as bcrypt hashes (<code>jbcrypt</code>, cost factor 10) — never in plaintext. Sessions are opaque UUID tokens stored server-side; the server deletes rows on explicit logout.</li>
+  <li><b>Main design decision:</b> ids and timestamps come from the DB, not the clients. Message delivery writes-first-then-fans-out, so a crash after acceptance never loses a message.</li>
+  <li><b>Known limits:</b> single-file SQLite is not sized for high concurrency; session tokens have no expiry (fine for a classroom demo, would need rotation for production); bcrypt cost 10 is chosen for latency, not maximum security.</li>
+</ul>
+
+<h2>Additional feature 2 — Group chat</h2>
+<ul>
+  <li><b>What it does:</b> any user can create a group with 2+ members and send messages to it; every member sees the group's messages in a separate chat log.</li>
+  <li><b>How it works:</b> two tables, <code>groups</code> and <code>group_members</code>. A message row with <code>to_group</code> non-null is a group message. On send, the router looks up members from <code>group_members</code> and fans out to each connected member via <code>ConnectionRegistry.broadcastToUsers(...)</code>. Offline members receive the message on their next reconnect via the standard <code>since_id</code> replay (no special path needed).</li>
+  <li><b>Main design decision:</b> one copy of each group message in the DB, membership resolved at delivery time. Keeps storage proportional to message count, not to member count.</li>
+  <li><b>Known limits:</b> no per-user read receipts, no leave-group, no admin role; adding or removing members requires creating a new group in the current version.</li>
+</ul>
+
+
+
+<h2>Performance evaluation</h2>
+<p>All three metrics are collected by <code>scripts/perf-test.js</code>: it registers ephemeral users against a running server, fires 30 messages per run, and prints a summary table.</p>
+
+<h3>Metric 1 — End-to-end latency (WebSocket)</h3>
+<ul>
+  <li><b>Setup:</b> 2 clients on the same LAN as the server. One sender, one receiver. 30 small (~30-byte) messages. Latency = receiver's arrival timestamp − sender's send timestamp (same laptop clock, no NTP skew).</li>
+  <li><b>Result:</b> <span class="pending">avg [fill in] ms, min [fill] ms, max [fill] ms, p95 [fill] ms (n=30)</span>.</li>
+  <li><b>Interpretation:</b> on a quiet 2.4 GHz home Wi-Fi, we expect single-digit to low-teens milliseconds — dominated by Wi-Fi radio latency, not by the server or JVM.</li>
+</ul>
+
+<h3>Metric 2 — Protocol comparison (WebSocket vs HTTP polling)</h3>
+<ul>
+  <li><b>Setup:</b> same 2-client pair, same 30 messages, measured twice — once over WebSocket, once over HTTP REST with a 500 ms client polling interval.</li>
+  <li><b>Result:</b>
+    <table>
+      <tr><th>Protocol</th><th>Avg latency</th><th>Min</th><th>Max</th><th>p95</th></tr>
+      <tr><td>WebSocket</td><td class="pending">[fill] ms</td><td class="pending">[fill] ms</td><td class="pending">[fill] ms</td><td class="pending">[fill] ms</td></tr>
+      <tr><td>HTTP poll (500 ms)</td><td class="pending">[fill] ms</td><td class="pending">[fill] ms</td><td class="pending">[fill] ms</td><td class="pending">[fill] ms</td></tr>
+    </table>
+  </li>
+  <li><b>Interpretation:</b> HTTP polling is expected to add an average of about half the polling interval (≈250 ms with a 500 ms poll), on top of each message's actual transit time. WebSocket should come out roughly an order of magnitude faster because it pushes instead of waiting for the next poll.</li>
+</ul>
+
+<h3>Metric 3 — Scalability (2 vs 4 concurrent clients, WebSocket)</h3>
+<ul>
+  <li><b>Setup:</b> the same WebSocket latency test run with 2 clients (one pair), then with 4 clients (two pairs sending simultaneously). 30 messages per pair.</li>
+  <li><b>Result:</b>
+    <table>
+      <tr><th>Concurrent clients</th><th>Avg latency</th><th>p95</th></tr>
+      <tr><td>2</td><td class="pending">[fill] ms</td><td class="pending">[fill] ms</td></tr>
+      <tr><td>4</td><td class="pending">[fill] ms</td><td class="pending">[fill] ms</td></tr>
+    </table>
+  </li>
+  <li><b>Interpretation:</b> doubling concurrent load should raise average latency only marginally — the server's hot path is a single DB INSERT plus a fan-out over a small in-memory map. If latency scales poorly, the likely cause is Wi-Fi contention, not server CPU.</li>
+</ul>
+
+</body>
+</html>
