@@ -68,6 +68,16 @@
     .unit  { font-size: 20px; font-weight: 600; color: var(--muted); margin-left: 4px; }
     .hint  { font-size: 14px; color: var(--muted); }
     .flash { color: var(--accent-text); }   /* a number that just changed */
+    /* JOIN tile: QR code that phones scan to open the chat */
+    .join { grid-column: 1 / -1; display: flex; gap: 24px; align-items: center; flex-wrap: wrap; }
+    .qr { background: #fff; padding: 10px; width: 220px; height: 220px; flex: none; }
+    .qr svg, .qr img { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
+    .join .url { font-size: 26px; font-weight: 700; color: var(--accent-text); margin: 6px 0 12px;
+                 overflow-wrap: anywhere; }
+    .join label { display: block; font-size: 14px; color: var(--muted); margin-bottom: 6px; }
+    .join input { font: inherit; font-size: 16px; padding: 8px 10px; width: 240px; max-width: 100%;
+                  background: var(--bg); color: var(--text); border: 1px solid var(--border); }
+    .join .hint code { font-size: 13px; }
     footer { max-width: 1100px; margin: 24px auto 0; font-size: 14px; color: var(--muted); }
   </style>
 </head>
@@ -78,6 +88,18 @@
   </header>
 
   <main class="grid">
+    <section class="tile join">
+      <div class="qr" id="qr" aria-label="QR code to open OnlyChat"></div>
+      <div>
+        <div class="label">Join from your phone</div>
+        <div class="url" id="joinUrl">–</div>
+        <div id="ipBox">
+          <label for="ip">Laptop IP address (run <code>ipconfig</code> → IPv4 Address)</label>
+          <input id="ip" placeholder="e.g. 192.168.1.11" inputmode="decimal" autocomplete="off">
+        </div>
+        <p class="hint">Scan with the phone camera. The phone must be on the same Wi-Fi or hotspot as this laptop.</p>
+      </div>
+    </section>
     <section class="tile">
       <div class="label">Active connections</div>
       <div class="value" id="active_connections">–</div>
@@ -107,7 +129,41 @@
 
   <footer>Refreshes every second from <code>GET /api/stats</code>. Last update: <span id="updated">never</span></footer>
 
+  <!-- QR library: qrcode-generator by Kazuhiko Arase (MIT), copied into vendor/ so it works with no internet -->
+  <script src="vendor/qrcode.js"></script>
   <script>
+    /* ---------- JOIN QR CODE ----------
+       WHAT: draws a QR code of http://<laptop-ip>:<port>/ so phones join by scanning.
+       WHY an IP box: the laptop's own browser opens this page as "localhost", which
+       means "this machine" and is useless to a phone. A web page can't read the
+       laptop's Wi-Fi IP by itself, so on localhost we ask for it once and remember it.
+       If this page was opened through the IP already, we just use that address. */
+    const isLocal = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+    const port = location.port ? ':' + location.port : '';
+
+    function drawQr() {
+      const ip = isLocal ? document.getElementById('ip').value.trim() : location.hostname;
+      const url = ip ? 'http://' + ip + port + '/' : '';
+      document.getElementById('joinUrl').textContent = url || 'Type the laptop IP below';
+      const box = document.getElementById('qr');
+      box.innerHTML = '';
+      if (!url) return;
+      const qr = qrcode(0, 'M');      // 0 = pick the smallest size that fits; M = medium error correction
+      qr.addData(url);
+      qr.make();
+      box.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
+    }
+
+    if (isLocal) {
+      const ipInput = document.getElementById('ip');
+      ipInput.value = localStorage.getItem('joinIp') || '';
+      ipInput.addEventListener('input', () => { localStorage.setItem('joinIp', ipInput.value.trim()); drawQr(); });
+    } else {
+      document.getElementById('ipBox').hidden = true;
+    }
+    drawQr();
+
+    /* ---------- LIVE METRICS ---------- */
     const KEYS = ['active_connections', 'http_clients', 'messages_per_sec', 'avg_latency_ms', 'total_messages'];
     let busy = false;   // don't start a new request while the last one is still travelling
 

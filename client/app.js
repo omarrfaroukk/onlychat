@@ -44,6 +44,7 @@ const chats = {};            // ONE separate chat log per user and per group:
                              //   chats['group:1'] = [msg, msg, ...]
 const unread = {};           // unread counters, same keys as chats
 const pending = new Map();   // messages we sent but the server has not confirmed yet
+const latencyById = new Map();   // message id -> { ms, proto }: how long OUR send took (see confirmSent)
                              //   client_ref -> { client_ref, to, body }
 let currentChat = null;      // key of the open chat, e.g. 'user:3', or null
 
@@ -475,6 +476,12 @@ function makeBubble(m, opts) {
     time.title = 'Sending...';
   } else {
     time.textContent = shortTime(m.ts);
+    const lat = latencyById.get(m.id);           // only for messages WE sent in this session
+    if (lat) {
+      const tag = el('span', 'lat', lat.ms + ' ms · ' + lat.proto);
+      tag.title = 'Round trip: sent -> server saved it -> confirmation back, over ' + lat.proto;
+      time.append(tag);
+    }
   }
   div.append(time, el('span', 'body', m.body));   // body = textContent, see el()
   return div;
@@ -559,7 +566,12 @@ function flushPending() {
 
 /** confirmSent(p, id, ts): the server saved our message. Move it from pending to the real chat log. */
 function confirmSent(p, id, ts) {
+  if (!pending.has(p.client_ref)) return;    // already confirmed (a duplicate ack)
   pending.delete(p.client_ref);
+  // LATENCY LABEL: time from the moment we sent it (sentAt) until the server
+  // confirmed it was saved (ack over WS, or the POST reply over HTTP).
+  // This is a full round trip: phone -> server -> database -> phone.
+  if (p.sentAt) latencyById.set(id, { ms: Math.round(performance.now() - p.sentAt), proto: p.proto });
   animated.add(id);                   // it already popped in as "sending"; don't pop twice
   handleMessage({ id, from: myName, from_id: myId, to: p.to, ts: ts || Date.now(), body: p.body });
   drawMessages();
@@ -653,6 +665,7 @@ function stopPing() { clearInterval(pingTimer); pingTimer = null; }
 /** sendViaWS(p): only sends if the socket is open. Otherwise p stays pending until onopen. */
 function sendViaWS(p) {
   if (ws && ws.readyState === WebSocket.OPEN) {
+    p.sentAt = performance.now(); p.proto = 'WS';      // start the latency stopwatch
     ws.send(JSON.stringify({ type: 'send', client_ref: p.client_ref, to: p.to, body: p.body }));
   }
 }
@@ -707,6 +720,7 @@ const sendingNow = new Set();   // client_refs with an HTTP POST already on the 
 async function sendViaHTTP(p) {
   if (sendingNow.has(p.client_ref)) return;
   sendingNow.add(p.client_ref);
+  p.sentAt = performance.now(); p.proto = 'HTTP';      // start the latency stopwatch
   try {
     const data = await api('/api/messages', {
       method: 'POST',
