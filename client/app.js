@@ -127,6 +127,9 @@ function logout() {
   stopTransport();
   clearInterval(listTimer);
   localStorage.removeItem('token');
+  // Forget every saved chat cache: after the next login the server replays
+  // the full history anyway (since_id = 0), so nothing is lost.
+  Object.keys(localStorage).filter(k => k.startsWith('cache_')).forEach(k => localStorage.removeItem(k));
   token = null;
   location.reload();    // simplest way to wipe all the in-memory state
 }
@@ -482,7 +485,12 @@ function makeBubble(m, opts) {
   WHY: after a page refresh we still have the history, and lastSeenId lets us
   ask the server only for NEWER messages (replay since_id = lastSeenId).
 */
-function cacheKey() { return 'cache_' + myId; }
+// The cache belongs to ONE login session (the token), not just the user id.
+// WHY: if the server's database is wiped, user ids and message ids start again
+// from 1. A cache keyed by user id would then hold OLD messages with the same
+// ids, and the dedupe would wrongly ignore the new ones. A wiped database makes
+// our token invalid -> we log out -> the next login has a new token -> new cache.
+function cacheKey() { return 'cache_' + token; }
 
 function loadCache() {
   try {
