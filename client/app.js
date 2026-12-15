@@ -584,6 +584,7 @@ function startWS() {
     ws.send(JSON.stringify({ type: 'hello', session_token: token }));
     ws.send(JSON.stringify({ type: 'replay', since_id: lastSeenId }));
     flushPending();
+    startPing();
   };
 
   ws.onmessage = (event) => {
@@ -601,6 +602,7 @@ function startWS() {
   };
 
   ws.onclose = () => {
+    stopPing();
     setStatus('Offline · reconnecting...', false);
     if (mode === 'ws') reconnectTimer = setTimeout(startWS, 1500); // AUTO-RECONNECT
   };
@@ -611,12 +613,34 @@ function startWS() {
 /** stopWS(): closes the socket ON PURPOSE (toggle/logout), so onclose must NOT reconnect. */
 function stopWS() {
   clearTimeout(reconnectTimer);
+  stopPing();
   if (ws) {
     ws.onclose = null;     // remove the reconnect handler first
     ws.close();
     ws = null;
   }
 }
+
+/**
+ * startPing() / stopPing(): the KEEP-ALIVE.
+ * WHAT: while the WebSocket is open, send {"type":"ping"} every 5 seconds.
+ *       The server ignores it (no answer); it only proves "I am still here".
+ * WHY:  the server closes a WebSocket that has been silent for 12 s (its idle timeout).
+ *   - A phone that is open but quiet keeps pinging, so it is NEVER kicked out.
+ *   - A phone that vanishes (airplane mode, tab killed) stops pinging, so the
+ *     server notices within ~12 s and the active-connection count goes down.
+ *     Without this, a vanished phone looked "connected" for 30 s or more.
+ */
+let pingTimer = null;
+
+function startPing() {
+  stopPing();
+  pingTimer = setInterval(() => {
+    if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'ping' }));
+  }, 5000);
+}
+
+function stopPing() { clearInterval(pingTimer); pingTimer = null; }
 
 /** sendViaWS(p): only sends if the socket is open. Otherwise p stays pending until onopen. */
 function sendViaWS(p) {
