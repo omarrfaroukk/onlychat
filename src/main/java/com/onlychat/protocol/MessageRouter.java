@@ -1,5 +1,13 @@
 package com.onlychat.protocol;
 
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import com.google.gson.JsonObject;
 import com.onlychat.db.GroupDao;
 import com.onlychat.db.MessageDao;
@@ -7,13 +15,6 @@ import com.onlychat.db.UserDao;
 import com.onlychat.model.Message;
 import com.onlychat.server.ConnectionRegistry;
 import com.onlychat.server.MetricsService;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.Consumer;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * The brain: decides what happens to every message.
@@ -177,6 +178,9 @@ public class MessageRouter {
                 }
                 case "hello" -> {
                     // already handled by WebSocketHandler before we are called; nothing to do
+                }
+                case "ping" -> {
+                    // client keep-alive every 5 s; nothing to answer
                 }
                 default -> throw ProtocolException.badRequest("unknown type '" + type + "'");
             }
